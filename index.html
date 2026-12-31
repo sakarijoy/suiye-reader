@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="suiye" content="1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src blob: data:; img-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; font-src blob: data:; worker-src blob:">
+<title>随页 · 离线书架</title>
+<style>/*CSS*/</style></head>
+<body>
+<main id="home">
+<header><div class="logo"><svg viewBox="0 0 36 34"><path fill="currentColor" d="M2 8Q10 8 16.8 14V32Q10 26 2 26M34 8Q26 8 19.2 14V32Q26 26 34 26"/><circle cx="18" cy="6" r="5" fill="#dc7847"/></svg>随页</div>
+<button id="search" aria-label="搜索书架" data-i="search"></button><button id="info" aria-label="设置和帮助" data-i="settings"></button></header>
+<div id="warning" hidden></div>
+<div id="query" hidden><input type="search" placeholder="书名、作者或文件名" aria-label="搜索"><button>取消</button></div>
+<button id="hero"></button>
+<div class="section"><h2>我的书架</h2><button id="filter">全部</button><button id="layout" aria-label="切换列表"></button></div>
+<div id="shelf"></div>
+<div id="bottom"><button id="import" class="solid"><span data-i="plus"></span>导入并转书</button>
+<div class="hint"><span data-i="lock"></span>仅保存在本机 · 离线可读</div></div>
+</main>
+<input id="files" type="file" multiple hidden>
+<input id="original-files" type="file" multiple hidden>
+<section id="reader" hidden>
+<nav><button id="back" data-i="back" aria-label="返回书架"></button><b id="title"></b><button id="mark" aria-label="添加书签" data-i="bookmark"></button><button id="style" aria-label="阅读设置">Aa</button></nav>
+<div id="scroll"><article></article><div id="turn"><button id="prev">上一章</button><button id="next">下一章</button></div></div>
+<footer><button id="contents"><span data-i="list"></span>目录</button><button id="progress"></button><button id="marks"><span data-i="bookmark"></span>书签</button></footer>
+</section>
+<div id="shade" hidden><section id="sheet" role="dialog" aria-modal="true"><div class="sheetTop"><h2></h2><button id="close" data-i="close" aria-label="关闭"></button></div><div id="options"></div></section></div>
+<div role="status" id="toast" hidden></div><div id="busy" hidden><span>正在打开本机书架…</span><button hidden id="cancelJob" class="chip">取消转换</button></div>
+<script>/*JS*/</script></body></html>
+

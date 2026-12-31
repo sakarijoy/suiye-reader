@@ -1,0 +1,12 @@
+{
+  "id":"./",
+  "name":"随页阅读",
+  "short_name":"随页",
+  "start_url":"./",
+  "scope":"./",
+  "lang":"zh-CN",
+  "display":"standalone",
+  "theme_color":"#17483e",
+  "background_color":"#f8f6ef",
+  "icons":[{"src":"./icon.png","type":"image/png","sizes":"512x512","purpose":"any maskable"}]
+}
