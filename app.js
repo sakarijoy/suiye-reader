@@ -1,5 +1,5 @@
 import {formats,parse,limit,fail} from './books.js'
-import {startStore,saveIndex,putBook,getBook,removeBook,native} from './store.js'
+import {startStore,saveIndex,putBook,getBook,removeBook,deleteBooks,native} from './store.js'
 import {scene,icon} from './art.js'
 import {convert} from './export.js'
 const $=s=>document.querySelector(s)
@@ -7,8 +7,8 @@ const home=$('#home'),shelf=$('#shelf'), reader=$('#reader'),scroll=$('#scroll')
 const el=(tag,cls='',str='')=>{let n=document.createElement(tag);n.className=cls;n.textContent=str;return n}
 const btn=(s,fn,cls='option')=>{let n=el('button',cls,s);n.onclick=fn;return n}
 for(let n of document.querySelectorAll('[data-i]'))n.innerHTML=icon(n.dataset.i)
-const sample=['山间来信','渡船与猫','慢一分钟'].map((title,i)=>({id:'s'+i,title,author:'随页短篇',ext:'短篇',art:i,marks:[]}))
-let state={books:sample,size:20,line:1.9,theme:'light',list:false,sans:false},available=false,book=null,b=null,filter='全部',query='',timer,toastTimer,renderId=0,zoom=1,restoring=false
+const sampleBooks=()=>['山间来信','渡船与猫','慢一分钟'].map((title,i)=>({id:'s'+i,title,author:'随页短篇',ext:'短篇',art:i,marks:[]}))
+let state={books:sampleBooks(),size:20,line:1.9,theme:'light',list:false,sans:false},available=false,book=null,b=null,filter='全部',query='',timer,toastTimer,renderId=0,zoom=1,restoring=false
 const samples=x=>x.ext==='短篇'
 const textError=e=>/[一-龥]/.test(e.message)?e.message:'格式不兼容、文件损坏或已加密'
 function note(s){clearTimeout(toastTimer);$('#toast').textContent=s;$('#toast').hidden=false;toastTimer=setTimeout(()=>$('#toast').hidden=true,2600)}
@@ -43,20 +43,111 @@ function themePicker(reopen){
 }
 function info(){
   const count=state.books.filter(x=>!samples(x)).length
+  const missing=sampleBooks().filter(x=>!state.books.some(y=>x.id===y.id))
   modal('设置与帮助',themePicker(info),para('本机已导入 '+count+' 本书 · '+(state.books.reduce((s,x)=>s+(x.size||0),0)/1048576).toFixed(1)+' MB'),
     btn('按原格式导入',()=>{close();$('#original-files').click()}),
     btn('支持哪些格式？',()=>modal('可导入的格式',para(formats),para('选择「导入并转书」，从“文件”中选择已下载到本机的书，可多选。单个文件上限 96 MB，大文件建议单独导入。'),para('默认转为 EPUB，扫描页自动识别简体中文。英文扫描件可在转书选项里切换语言。图表、脚注和复杂排版可能丢失。只支持无加密文件。需要 PDF 原页可在设置中按原格式导入。'))),
     btn('离线阅读与保存',()=>modal('离线阅读',para('书架、阅读进度和书签只保存在当前设备的浏览器中。清除数据或更换地址可能会丢失书架。'),para(location.protocol==='https:'?'iPhone 请先在 Safari 中添加到主屏幕，再从新图标进入。看到「离线已就绪」后，导入一本书，开启飞行模式试读。':'需要长期离线阅读，可下载 EPUB，在 iPhone 的“文件”中长按并共享到“图书”。请保留原书。'),para('在阅读页左右轻扫切换章节或页面。点底部进度快速跳转。'))),
-    btn(state.hide?'显示内置短篇':'隐藏内置短篇',()=>{state.hide=!state.hide;filter='全部';save();close();draw()}),
-    para('随页 1.4　·　本机转书'))
+    ...(count<state.books.length?[btn(state.hide?'显示内置短篇':'隐藏内置短篇',()=>{state.hide=!state.hide;filter='全部';save();close();draw()})]:[]),
+    ...(missing.length?[btn('恢复已删除的内置短篇',()=>{state.books.push(...missing);state.hide=false;filter='全部';save();close();draw()})]:[]),
+    para('随页 1.5　·　本机转书'))
 }
 $('#info').onclick=info
+const compare=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'}).compare
+const byTitle=(a,b)=>compare(a.title,b.title)
+const byRecent=(a,b)=>(b.time||0)-(a.time||0)
+const percent=x=>x.finished?100:x.percent||0
+const sorts=[
+  ['recent','最近阅读',byRecent],
+  ['added','最近导入',null],
+  ['title','书名',byTitle],
+  ['author','作者',(a,b)=>Number(!a.author)-Number(!b.author)||compare(a.author||'',b.author||'')||byTitle(a,b)],
+  ['progress','阅读进度从高到低',(a,b)=>percent(b)-percent(a)||byRecent(a,b)],
+  ['manual','自定义顺序',null]
+]
+function ordered(books,mode){
+  if(mode==='manual'){
+    const rank=new Map((state.order||[]).map((id,i)=>[id,i]))
+    return books.sort((a,b)=>(rank.get(a.id)??-1)-(rank.get(b.id)??-1))
+  }
+  const rule=sorts.find(([key])=>key===mode)||sorts[0]
+  return rule[2]?books.sort(rule[2]):books
+}
+function chooseSort(mode){
+  state.sort=mode;save();close();draw()
+}
+function manualOrder(){
+  const books=ordered(state.books.filter(x=>!state.hide||!samples(x)),state.order?'manual':state.sort)
+  const list=el('div','reorder')
+  function refresh(focus){
+    list.replaceChildren()
+    books.forEach((x,i)=>{
+      const r=el('div','orderBook')
+      r.append(el('small','',String(i+1)),el('span','cut',x.title))
+      for(const [label,to,text] of [['置顶',0,'置顶'],['上移',i-1,'↑'],['下移',i+1,'↓']]){
+        const move=btn(text,()=>{
+          books.splice(i,1);books.splice(to,0,x);refresh(to)
+        },'move')
+        move.setAttribute('aria-label',label+'《'+x.title+'》')
+        move.disabled=to<0||to===i||to>=books.length
+        r.append(move)
+      }
+      list.append(r)
+    })
+    if(focus!==undefined)list.children[focus].scrollIntoView({block:'nearest'})
+  }
+  modal('自定义顺序',para('调整整个书架的顺序。新导入的书会排在最前面。'),list,btn('保存顺序',()=>{
+    state.order=books.map(x=>x.id);chooseSort('manual')
+  },'solid saveOrder'))
+  refresh()
+}
+$('#sort').onclick=()=>modal('书架排序',...sorts.map(([key,label])=>{
+  const active=key===(state.sort||'recent')
+  return btn(label+(active?'　✓':''),key==='manual'?manualOrder:()=>chooseSort(key),'option'+(active?' selected':''))
+}))
+let selected=null,shown=[]
+function manage(on){
+  selected=on?new Set():null
+  home.classList.toggle('managing',on)
+  $('#selection').hidden=!on;$('#bottom').hidden=on
+  draw()
+}
+function updateSelection(){
+  $('.section h2').textContent='已选 '+selected.size+' 本'
+  $('#selectAll').textContent=selected.size===shown.length?'取消全选':'全选'
+  $('#deleteSelected').disabled=!selected.size
+  $('#deleteSelected').textContent='删除（'+selected.size+'）'
+  for(const n of shelf.querySelectorAll('.open'))n.setAttribute('aria-pressed',String(selected.has(n.dataset.id)))
+}
+$('#manage').onclick=()=>manage(true)
+$('#done').onclick=()=>manage(false)
+$('#selectAll').onclick=()=>{
+  selected=selected.size===shown.length?new Set():new Set(shown.map(x=>x.id))
+  updateSelection()
+}
+$('#deleteSelected').onclick=()=>confirmDelete(shown.filter(x=>selected.has(x.id)))
+function confirmDelete(books){
+  if(!books.length)return
+  const ids=new Set(books.map(x=>x.id))
+  const titles=books.slice(0,3).map(x=>'《'+x.title+'》').join('、')+(books.length>3?' 等 '+books.length+' 本书':'')
+  modal('删除 '+books.length+' 本书？',para(titles),para('将删除随页中的本机副本、阅读进度和书签。原文件和已导出的 EPUB 会保留。'),
+    btn('确认删除',async()=>{
+      const next={...state,books:state.books.filter(x=>!ids.has(x.id))}
+      if(state.order)next.order=state.order.filter(id=>!ids.has(id))
+      close();busy('正在删除…')
+      try{
+        if(available)await deleteBooks(next,books.filter(x=>!samples(x)).map(x=>x.id))
+        state=next
+        if(shown.length===books.length){filter='全部';$('#query').hidden=true;$('#query input').value=query=''}
+        manage(false);note('已删除 '+books.length+' 本书')
+      }catch{note('删除失败，请重试')}finally{busy()}
+    },'option danger'),btn('取消',close))
+}
 function draw(){
   theme()
-  const sorted=[...state.books].sort((a,c)=>(c.time||0)-(a.time||0))
-  const all=sorted.filter(x=>!state.hide||!samples(x))
-  const active=all[0],hero=$('#hero')
-  hero.hidden=!active||!!query
+  const all=state.books.filter(x=>!state.hide||!samples(x))
+  const active=all.reduce((last,x)=>!last||byRecent(last,x)>0?x:last,null),hero=$('#hero')
+  hero.hidden=!active||!!query||!!selected
   if(active){
     hero.innerHTML=scene(active.art,true)
     const intro=el('span','intro')
@@ -70,7 +161,9 @@ function draw(){
   $('#layout').innerHTML=icon(state.list?'grid':'list')
   $('#layout').setAttribute('aria-label',state.list?'切换网格':'切换列表')
   shelf.className=state.list?'list':'';shelf.replaceChildren()
-  let shown=all.filter(x=>(filter==='全部'||(filter==='在读'?x.time&&!x.finished:filter==='已读'?x.finished:filter==='未读'?!x.time:filter===x.ext))&&[x.title,x.author,x.file,x.sourceName].join(' ').toLowerCase().includes(query))
+  shown=ordered(all.filter(x=>(filter==='全部'||(filter==='在读'?x.time&&!x.finished:filter==='已读'?x.finished:filter==='未读'?!x.time:filter===x.ext))&&[x.title,x.author,x.file,x.sourceName].join(' ').toLowerCase().includes(query)),state.sort)
+  $('#manage').disabled=!shown.length
+  if(!selected)$('.section h2').textContent='我的书架'
   if(!shown.length)shelf.append(el('div','empty',query?'没找到这本书，试试搜索文件名。':filter==='全部'?'点下方「导入并转书」添加第一本书。':'此分类暂无图书'))
   for(const x of shown){
     const item=el('div','item'), open=btn('',()=>openBook(x),'open'), cover=el('span','cover')
@@ -85,8 +178,16 @@ function draw(){
     const meta=x.finished?'已读完':x.time?(x.percent||0)+'%':samples(x)?'内置短篇':x.ext
     desc.append(el('span','caption',x.title),el('span','meta cut',meta+(state.list?'　'+(x.file||x.author):'')))
     const more=btn('',()=>details(x),'dots');more.innerHTML=icon('more');more.setAttribute('aria-label',x.title+' 详情')
-    open.append(cover,desc);item.append(open,more);shelf.append(item)
+    open.append(cover,desc);item.append(open);shelf.append(item)
+    if(selected){
+      open.dataset.id=x.id
+      open.onclick=()=>{
+        if(selected.has(x.id))selected.delete(x.id);else selected.add(x.id)
+        updateSelection()
+      }
+    }else item.append(more)
   }
+  if(selected)updateSelection()
 }
 function details(x){
   const items=[para([x.author,x.file,x.sourceName&&x.sourceName!==x.file?'原文件　'+x.sourceName:'',x.size?(x.size/1048576).toFixed(2)+' MB':'',x.marks.length+' 个书签'].filter(Boolean).join('\n')),
@@ -99,12 +200,8 @@ function details(x){
     close()
     if(x.ext==='PDF')return convertDialog(x)
     try{await convertFiles([new File([await getBook(x.id,x.size)],x.file)])}catch{note('无法读取书籍副本')}
-  }),btn('移出书架',()=>modal('移出这本书？',para('将移除《'+x.title+'》的本机副本、书签和进度，保留原文件。'),btn('确认移除',async()=>{
-    const old=state.books;state.books=old.filter(y=>x!==y)
-    try{await saveIndex(state)}catch{state.books=old;return note('保存失败，未移除')}
-    close();filter='全部';draw()
-    try{await removeBook(x.id)}catch{note('未能清理文件副本')}
-  },'option danger')),'option danger'))
+  }))
+  items.push(btn('删除书籍',()=>confirmDelete([x]),'option danger'))
   modal(x.title,...items)
 }
 $('#layout').onclick=()=>{state.list=!state.list;draw();save()}
@@ -357,7 +454,7 @@ scroll.addEventListener('touchend',e=>{
   touch=null
 },{passive:true})
 window.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){if(!$('#shade').hidden)close();else leave()}
+  if(e.key==='Escape'){if(!$('#shade').hidden)close();else if(selected)manage(false);else leave()}
   if(b&&$('#shade').hidden){if(e.key==='ArrowLeft')$('#prev').click();if(e.key==='ArrowRight'&&b.part<book.parts.length-1)$('#next').click()}
 })
 let resizeTimer

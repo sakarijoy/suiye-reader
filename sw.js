@@ -1,13 +1,13 @@
 const root=new URL('./',self.location.href)
 const prefix='suiye-offline-'+root.pathname+'-'
-const VERSION=prefix+'1.4.0'
+const VERSION=prefix+'1.5.0'
 const shell=new URL('./index.html',root).href
 async function install(){
   const cache=await caches.open(VERSION)
   const result=await fetch(root.href,{cache:'reload',credentials:'same-origin'})
   if(!result.ok||result.redirected||!result.headers.get('content-type')?.includes('text/html'))throw Error('无法获取书架')
   const text=await result.clone().text()
-  if(!text.includes('name="suiye"')||!text.includes('suiye-offline-1.4.0')||!text.includes('</html>'))throw Error('阅读器文件不完整')
+  if(!text.includes('name="suiye"')||!text.includes('suiye-offline-1.5.0')||!text.includes('</html>'))throw Error('阅读器文件不完整')
   const headers=new Headers({'Content-Type':'text/html; charset=utf-8'})
   for(const key of ['Content-Security-Policy','Referrer-Policy','X-Content-Type-Options'])if(result.headers.has(key))headers.set(key,result.headers.get(key))
   await cache.put(shell,new Response(text,{headers}))

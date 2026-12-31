@@ -53,3 +53,20 @@ export async function getBook(key,size){
   return bytes
 }
 export const removeBook=key=>native?call('remove',key):transaction('delete',key)
+export async function deleteBooks(next,keys){
+  if(native){
+    await saveIndex(next)
+    for(const key of keys)await removeBook(key)
+    return
+  }
+  // Commit the new shelf and remove its discarded copies together.
+  return new Promise((resolve,reject)=>{
+    const t=db.transaction('library','readwrite'),s=t.objectStore('library')
+    t.oncomplete=()=>resolve()
+    t.onabort=()=>reject(t.error||Error('删除失败'))
+    try{
+      s.put(next,'index')
+      for(const key of keys)s.delete(key)
+    }catch(e){t.abort();reject(e)}
+  })
+}
