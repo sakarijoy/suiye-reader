@@ -99,7 +99,7 @@ const page=html
   .replace('</head>',head+'<style>'+css+'</style></head>')
   .replace('<div id="warning"',msg+'<div id="warning"')
   .replace('仅保存在本机 · 离线可读','<button id="offline" aria-live="polite">正在准备离线阅读…</button>')
-  .replace('<script>',()=>'<script>/* suiye-offline-1.5.0 */('+offline.toString()+')();</script><script>')
+  .replace('<script>',()=>'<script>/* suiye-offline-1.5.1 */('+offline.toString()+')();</script><script>')
 fs.writeFileSync(out+'index.html',page)
 for(const f of ['sw.js','manifest.webmanifest'])fs.copyFileSync(f,out+f)
 fs.writeFileSync(out+'.nojekyll','')

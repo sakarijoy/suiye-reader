@@ -5,6 +5,22 @@ import assert from 'node:assert/strict'
 const files={'/':'text/html','/index.html':'text/html','/icon.png':'image/png','/manifest.webmanifest':'application/manifest+json','/sw.js':'text/javascript'}
 const url='http://127.0.0.1:18754/suiye-reader/'
 let stopped=false,requests=[]
+// Synthetic PDF with a ruled table and no text layer, generated offline.
+function tablePDF(){
+ const ops='2 w 60 130 480 480 re S 300 130 m 300 610 l S 60 370 m 540 370 l S\n'
+ const objects=[
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /Resources <<>> /MediaBox [0 0 600 800] /Contents 4 0 R >>',
+  '<< /Length '+ops.length+' >>\nstream\n'+ops+'endstream'
+ ]
+ let bytes='%PDF-1.4\n',refs='0000000000 65535 f \n'
+ for(const [i,obj] of objects.entries()){
+  refs+=String(bytes.length).padStart(10,'0')+' 00000 n \n'
+  bytes+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'
+ }
+ return Buffer.from(bytes+'xref\n0 5\n'+refs+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+bytes.length+'\n%%EOF\n')
+}
 const server=createServer((req,res)=>{
  const name=req.url.split('?')[0].replace(/^\/suiye-reader\//,'/')
  if(req.method!=='GET')requests.push(req.method)
@@ -105,6 +121,12 @@ async function test(engine){
   await q.click('#hero');await q.waitForSelector('#mark.active')
   assert.ok((await q.innerText('article')).includes('这段文字需要在离线后看到'))
   console.log(engine.name(),'offline sort, selection, deletion, restore and retained bookmark passed')
+  await q.click('#back')
+  await q.setInputFiles('#files',{name:'table.pdf',mimeType:'application/pdf',buffer:tablePDF()})
+  await q.waitForSelector('#options:has-text("已按原图保留 1 个带框表格")',{timeout:45000})
+  await q.click('#options .solid')
+  await q.waitForFunction(()=>document.querySelector('article img')?.naturalWidth>300)
+  console.log(engine.name(),'table-only scan preserved offline')
  }finally{await browser.close();stopped=false}
 }
 try{

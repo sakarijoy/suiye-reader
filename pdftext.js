@@ -32,21 +32,80 @@ function group(items,view){
   }).filter(r=>r.s)
 }
 function paragraphs(rows,repeat){
-  const clean=rows.filter(r=>!r.edge||(!folio.test(r.s)&&!repeat.has(r.s)))
-  const left=Math.min(...clean.map(r=>r.x))
-  const right=Math.max(...clean.map(r=>r.end))
-  const h=median(clean.map(r=>r.h))
-  const step=median(clean.slice(1).map((r,i)=>r.y-clean[i].y))
+  const clean=rows.filter(r=>r.img||!r.edge||(!folio.test(r.s)&&!repeat.has(r.s)&&!/[|｜丨]\s*[a-z\d]{1,5}$/i.test(r.s)))
+  const text=clean.filter(r=>!r.img)
+  const long=text.filter(r=>r.s.length>=12)
+  const body=long.length>=3?long:text
+  const left=Math.min(...body.map(r=>r.x))
+  const right=Math.max(...body.map(r=>r.end))
+  const h=median(body.map(r=>r.h))
+  const step=median(text.slice(1).map((r,i)=>r.y-text[i].y))
   const out=[]
   let prev
   for(const r of clean){
+    if(r.img){out.push(r);prev=null;continue}
     const head=r.s.length<65&&(heading.test(r.s)||r.h>h*1.28)
     const newPara=!prev||prev.head||head||r.x-left>h*1.15||r.y-prev.y>Math.max(step*1.43,h*2.4)||right-prev.end>h*1.8
-    if(newPara)out.push({s:r.s,head})
+    if(newPara)out.push({s:r.s,head,indent:r.x-left>h*1.15})
     else out.at(-1).s=join(out.at(-1).s,r.s)
     prev={...r,head}
   }
+  // Only continue a full-width body line across a page break. Short chapter
+  // pages often end in a subtitle without punctuation.
+  if(prev&&!prev.head&&right-prev.end<h*1.8&&prev.s.length>=12)out.at(-1).continues=true
   return out
+}
+// A grid needs long horizontal rules and at least three continuous columns.
+// Keep the matching rectangle intact so numbers stay beside their labels.
+export function gridArea(pixels,w,h){
+  const rules=[]
+  for(let y=0;y<h;y++){
+    let dark=0
+    for(let i=y*w;i<(y+1)*w;i++)if(pixels[i]<170)dark++
+    if(dark>w*.42&&(!rules.length||y-rules.at(-1)>h*.02))rules.push(y)
+  }
+  if(rules.length<2||rules.length>60)return
+  const step=Math.max(2,Math.ceil(w/400))
+  const n=Math.ceil(w/step)
+  for(let a=0;a<rules.length-1;a++){
+    const top=rules[a],hits=new Uint32Array(n)
+    let y=top,match
+    for(let b=a+1;b<rules.length;b++){
+      const bottom=rules[b]
+      for(;y<bottom;y++){
+        let last=-2
+        for(let x=0;x<w;x++){
+          if(pixels[y*w+x]>=170)continue
+          const col=Math.floor(x/step)
+          if(col===last)continue
+          if(col!==last+1&&col>0)hits[col-1]++
+          hits[col]++;last=col
+        }
+      }
+      if(bottom-top<h*.09)continue
+      const cols=[]
+      for(let j=0;j<n;j++)if(j*step>w*.025&&j*step<w*.975&&hits[j]>.85*(bottom-top)&&(!cols.length||j*step-cols.at(-1)>w*.025))cols.push(j*step)
+      if(cols.length<3||cols.at(-1)-cols[0]<w*.4)continue
+      const left=Math.max(0,cols[0]-3*step),right=Math.min(w,cols.at(-1)+5*step)
+      match={left,right,top:Math.max(0,top-3*step),bottom:Math.min(h,bottom+4*step)}
+    }
+    if(match)return match
+  }
+}
+function preserveGrid(canvas,pixels){
+  const {width:w,height:h}=canvas
+  const box=gridArea(pixels,w,h)
+  if(!box)return
+  const {left,top,right,bottom}=box
+  const crop=document.createElement('canvas')
+  crop.width=right-left;crop.height=bottom-top
+  try{
+    crop.getContext('2d').drawImage(canvas,-left,-top)
+    const img=crop.toDataURL('image/jpeg',.92)
+    if(!img.startsWith('data:image/jpeg'))return
+    for(let y=top;y<bottom;y++)pixels.fill(255,y*w+left,y*w+right)
+    return {img,y:top}
+  }finally{crop.width=crop.height=1}
 }
 function makeOCR(lang){
   const code=OCR_ENGINE+'\n'+String.raw`
@@ -87,12 +146,26 @@ onmessage=async({data})=>{
       await page.render({canvasContext:ctx,viewport:view}).promise
       const w=c.width,h=c.height,pixels=new Uint8Array(w*h)
       const data=ctx.getImageData(0,0,w,h).data
-      c.width=c.height=1
       let ink=0
       for(let i=0;i<pixels.length;i++){
         pixels[i]=(data[4*i]+data[4*i+1]*2+data[4*i+2])>>2
         if(pixels[i]<165)ink++
       }
+      // Exclude detached scanner borders only when a blank gutter separates them.
+      for(const side of [1,-1]){
+        let gap=0
+        for(let col=0;col<w*.045;col++){
+          const x=side===1?col:w-1-col
+          let dark=0
+          for(let i=x;i<pixels.length;i+=w)if(pixels[i]<165)dark++
+          gap=dark>2?0:gap+1
+          if(gap<w*.008||col<w*.017)continue
+          for(let i=0;i<pixels.length;i+=w)pixels.fill(255,i+(side===1?0:x),i+(side===1?x:w))
+          break
+        }
+      }
+      const grid=ink>=90?preserveGrid(c,pixels):null
+      c.width=c.height=1
       if(ink<90)return []
       const model=initial?gunzipSync(unbase(OCR_MODELS[lang])):null
       initial=false
@@ -107,19 +180,24 @@ onmessage=async({data})=>{
         if(a[0]!=='5'||!a[11]?.trim())continue
         const key=a.slice(1,5).join('-')
         const x=+a[6],y=+a[7],end=x+(+a[8]),height=+a[9]
-        if(!rows.has(key))rows.set(key,{s:'',x,y,end,h:height,edge:y<h*.085||y>h*.93})
+        if(!rows.has(key))rows.set(key,{s:'',x,y,end,h:height,edge:y<h*.10||y>h*.93})
         const row=rows.get(key)
         if(row.s&&x-row.end>height*.16)row.s+=' '
         row.s+=a[11];row.end=end;row.h=Math.max(row.h,height)
       }
-      return [...rows.values()].map(r=>({...r,s:normalize(r.s)})).filter(r=>r.s&&!(r.edge&&/^[|｜\s\d.-]+$/.test(r.s)))
+      const result=[...rows.values()].map(r=>({...r,s:normalize(r.s)})).filter(r=>r.s&&!(r.edge&&/^[|｜\s\d.-]+$/.test(r.s)))
+      if(grid){
+        const at=result.findIndex(r=>r.y>grid.y)
+        result.splice(at===-1?result.length:at,0,grid)
+      }
+      return result
     },
     close(){worker.terminate();URL.revokeObjectURL(url)}
   }
 }
 export async function reflow(doc,notify,{lang='chi_sim',force=false,signal}={}){
   const pages=[],freq=new Map(),missed=[]
-  let ocr,scans=0
+  let ocr,scans=0,grids=0,imageBytes=0
   function check(){if(signal?.aborted)fail('已停止转换')}
   try{
     for(let i=1;i<=doc.numPages;i++){
@@ -137,6 +215,10 @@ export async function reflow(doc,notify,{lang='chi_sim',force=false,signal}={}){
           ocr??=makeOCR(lang)
           const recognized=await ocr.page(page)
           if(recognized.length)rows=recognized
+          for(const row of rows)if(row.img){
+            grids++;imageBytes+=row.img.length
+            if(imageBytes>64*1024*1024)fail('表格图片过多，请分段转换 PDF')
+          }
           scans++
         }
         for(const s of new Set(rows.filter(r=>r.edge&&r.s.length<60).map(r=>r.s)))freq.set(s,(freq.get(s)||0)+1)
@@ -146,20 +228,22 @@ export async function reflow(doc,notify,{lang='chi_sim',force=false,signal}={}){
   }finally{ocr?.close()}
   check()
   const repeated=new Set([...freq].filter(([,n])=>n>=Math.max(3,doc.numPages*.28)).map(([s])=>s))
-  let parts=[],part,len=0,count=0
+  let parts=[],part,len=0,count=0,continues=false
   for(const [i,rows] of pages.entries()){
     const blocks=paragraphs(rows,repeated)
-    if(!blocks.length){missed.push(i+1);continue}
-    for(const [k,{s,head}] of blocks.entries()){
+    if(!blocks.length){missed.push(i+1);continues=false;continue}
+    for(const [k,{s,head,img,indent}] of blocks.entries()){
       if(!part||head||len>=12000){
         part={title:head?s:'正文 · 原书第 '+(i+1)+' 页',lines:[]}
         parts.push(part);len=0
       }
-      if(!head&&k===0&&typeof part.lines.at(-1)==='string'&&!/[。？！…：；.!?）”」]$/.test(part.lines.at(-1)))part.lines[part.lines.length-1]=join(part.lines.at(-1),s)
+      if(img){part.lines.push({img});continue}
+      if(continues&&!indent&&!head&&k===0&&typeof part.lines.at(-1)==='string'&&!/[。？！…：；.!?）”」]$/.test(part.lines.at(-1)))part.lines[part.lines.length-1]=join(part.lines.at(-1),s)
       else part.lines.push(head?{h:s}:s)
       len+=s.length;count+=s.length
     }
+    continues=!!blocks.at(-1).continues
   }
-  if(!count)fail('未识别出可读文字，请检查扫描清晰度或更换识别语言')
-  return {parts,stats:{count,scans,missed,total:pages.length}}
+  if(!count&&!grids)fail('未识别出可读文字，请检查扫描清晰度或更换识别语言')
+  return {parts,stats:{count,scans,grids,missed,total:pages.length}}
 }

@@ -50,7 +50,7 @@ function info(){
     btn('离线阅读与保存',()=>modal('离线阅读',para('书架、阅读进度和书签只保存在当前设备的浏览器中。清除数据或更换地址可能会丢失书架。'),para(location.protocol==='https:'?'iPhone 请先在 Safari 中添加到主屏幕，再从新图标进入。看到「离线已就绪」后，导入一本书，开启飞行模式试读。':'需要长期离线阅读，可下载 EPUB，在 iPhone 的“文件”中长按并共享到“图书”。请保留原书。'),para('在阅读页左右轻扫切换章节或页面。点底部进度快速跳转。'))),
     ...(count<state.books.length?[btn(state.hide?'显示内置短篇':'隐藏内置短篇',()=>{state.hide=!state.hide;filter='全部';save();close();draw()})]:[]),
     ...(missing.length?[btn('恢复已删除的内置短篇',()=>{state.books.push(...missing);state.hide=false;filter='全部';save();close();draw()})]:[]),
-    para('随页 1.5　·　本机转书'))
+    para('随页 1.5.1　·　本机转书'))
 }
 $('#info').onclick=info
 const compare=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'}).compare
@@ -263,6 +263,7 @@ async function convertFiles(files,auto=false){
       a.href=URL.createObjectURL(file);downloads.push(a.href);a.download=file.name;items.push(a)
       if(stats){
         items.push(para('原书 '+stats.total+' 页，提取约 '+stats.count+' 字。'+(stats.scans?'其中 '+stats.scans+' 页使用了文字识别。':'')+(stats.missed.length?'未读出正文的页码为 '+stats.missed.slice(0,15).join('、')+(stats.missed.length>15?' 等':'')+'，请核对原文件。':'')))
+        if(stats.grids)items.push(para('已按原图保留 '+stats.grids+' 个带框表格，可用双指放大核对。'))
         if(available&&!auto)items.push(btn('加入书架并阅读文字版',async()=>{
           busy('正在保存文字版…')
           try{await importOne(file);const added=state.books[0];close();filter='全部';draw();await openBook(added)}catch(e){busy();note(textError(e))}
